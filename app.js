@@ -49,11 +49,12 @@ async function disco(modo, f){
 }
 
 // ---------- a gravação na tela ----------
-let partes = [];  // {n, seg, estado: aberta | fila | pronta | muda | recusada, wav, texto, modelo}
+let partes = [];  // {n, seg, estado: aberta | fila | pronta | muda | recusada, wav, texto, modelo, motivo}
 let sessao = {tipo: 'geral', uso: {pedidos: 0, entrada: 0, saida: 0}, titulo: '', resumo: ''};
 const salvarSessao = () => guardar('sessao', sessao);
 const textoTodo = () => partes.map(p => p.texto).filter(Boolean).join('\n\n');
 const pendentes = () => partes.filter(p => p.estado === 'fila');
+const recusadas = () => partes.filter(p => p.estado === 'recusada' && p.wav);
 
 function guardarParte(p){
   const i = partes.findIndex(x => x.n === p.n);
@@ -63,15 +64,20 @@ function guardarParte(p){
 
 let naTela = '';
 const paragrafo = t => { const p = document.createElement('p'); p.textContent = t; return p; };
-// o Gemini não ouviu fala: em vez de sumir com a parte, deixa a pessoa ouvir e tentar com o outro modelo
-function semFala(p){
-  const caixa = document.createElement('div'); caixa.className = 'muda';
-  caixa.append(paragrafo(p.wav ? `Parte de ${relogio(p.seg)}: o Gemini não ouviu fala. Ouça para conferir o som que foi gravado:` : `Parte de ${relogio(p.seg)}: não chegou som.`));
+// o Gemini não ouviu fala ou recusou a parte: em vez de sumir com ela, deixa a pessoa ouvir e tentar de novo
+function semTexto(p){
+  const caixa = document.createElement('div'), qual = `Parte de ${relogio(p.seg)}`, recusada = p.estado === 'recusada', n = recusadas().length;
+  caixa.className = 'muda';
+  caixa.append(paragrafo(!p.wav ? `${qual}: não chegou som.` : recusada ? `${qual} sem texto. ${p.motivo} O áudio está guardado.`
+    : `${qual}: o Gemini não ouviu fala. Ouça para conferir o som que foi gravado:`));
   if (!p.wav) return caixa;
   const som = document.createElement('audio'), b = document.createElement('button');
   som.controls = true; som.src = URL.createObjectURL(p.wav);
-  b.type = 'button'; b.className = 'b'; b.textContent = 'Tentar de novo com o Flash';
-  b.onclick = async () => { await guardarParte({...p, estado: 'fila', modelo: 'flash'}); mostrar(); processar(); };
+  b.type = 'button'; b.className = 'b'; b.textContent = !recusada ? 'Tentar de novo com o Flash' : n > 1 ? `Tentar de novo as ${n} partes` : 'Tentar de novo';
+  b.onclick = async () => {
+    for (const x of recusada ? recusadas() : [p]) await guardarParte({...x, estado: 'fila', modelo: 'flash', texto: ''});
+    mostrar(); processar();
+  };
   caixa.append(som, b);
   return caixa;
 }
@@ -81,11 +87,11 @@ function mostrar(){
   if (chaveTela !== naTela){ // só redesenha se mudou, para não interromper um áudio tocando
     naTela = chaveTela;
     $('texto').querySelectorAll('audio').forEach(a => URL.revokeObjectURL(a.src));
-    $('texto').replaceChildren(...partes.flatMap(p => p.estado === 'muda' ? [semFala(p)] : p.texto.split(/\n{2,}/).filter(Boolean).map(paragrafo)));
+    $('texto').replaceChildren(...partes.flatMap(p => p.estado === 'muda' || (p.estado === 'recusada' && p.wav) ? [semTexto(p)] : p.texto.split(/\n{2,}/).filter(Boolean).map(paragrafo)));
   }
   $('resumoBox').hidden = !sessao.resumo;
   $('resumoTitulo').textContent = sessao.titulo || 'Resumo'; $('resumoTexto').textContent = sessao.resumo;
-  const tem = !!textoTodo(), fila = pendentes().length;
+  const tem = partes.some(p => p.estado === 'pronta' && p.texto), fila = pendentes().length;
   $('nota').hidden = !partes.length;
   $('resumir').disabled = !tem || !!grava || fila > 0;
   $('copiar').disabled = $('baixar').disabled = !tem;
@@ -158,7 +164,7 @@ async function processar(){
       if (!chave()){ status('Falta a chave do Gemini. O áudio está guardado: coloque a chave em Ajustes.'); $('ajustes').open = true; break; }
       if (!grava) status('Transcrevendo o que falta. Não feche a página.');
       try {
-        const antes = partes.filter(x => x.n < p.n && x.texto).at(-1)?.texto.slice(-200);
+        const antes = partes.filter(x => x.n < p.n && x.estado === 'pronta' && x.texto).at(-1)?.texto.slice(-200);
         const instrucoes = PEDIDO_TRANSCRICAO.replace('{idioma}', IDIOMAS[sessao.idioma] || IDIOMAS.pt)
           + (antes ? `\n\nA parte anterior terminou assim (serve só de contexto, não repita): "${antes}"` : '');
         const texto = await gerar(p.modelo || ler('modelo', 'lite'), instrucoes, [{inlineData: {mimeType: 'audio/wav', data: await base64(p.wav)}}]);
@@ -171,13 +177,20 @@ async function processar(){
           status(`${e.message} O áudio está guardado e tento de novo em ${s} s.`);
           await new Promise(ok => { acordar = ok; setTimeout(ok, s * 1000); }); acordar = () => {};
           if (grava) status('Gravando.');
-        } else await guardarParte({...p, estado: 'recusada', wav: null, texto: `[Parte de ${relogio(p.seg)} não transcrita: ${e.message}]`});
+        } else await guardarParte({...p, estado: 'recusada', motivo: e.message, texto: `[Parte de ${relogio(p.seg)} não transcrita: ${e.message}]`});
       }
       mostrar();
     }
   } finally { rodando = false; }
-  if (!grava && partes.length && !pendentes().length) status(textoTodo() ? 'Pronto.' : 'Não saiu texto. Veja o aviso abaixo.');
+  terminou();
   mostrar();
+}
+
+function terminou(){
+  if (grava || !partes.length || pendentes().length) return;
+  const n = recusadas().length;
+  status(n ? `${n > 1 ? n + ' partes não viraram' : '1 parte não virou'} texto. O áudio está guardado: veja o aviso abaixo.`
+    : textoTodo() ? 'Pronto.' : 'Não saiu texto. Veja o aviso abaixo.');
 }
 
 // ---------- gravação ----------
@@ -212,9 +225,11 @@ async function abrirSom(fonte){
 async function comecar(){
   if (!chave()){ $('ajustes').open = true; $('chave').focus(); return status('Primeiro coloque a chave do Gemini em Ajustes.'); }
   if (pendentes().length) return status('Espere terminar a transcrição anterior.');
-  if (textoTodo() && !(Date.now() < apagarAte)){ // confirm() gastaria o clique que o navegador exige para compartilhar a tela
+  const sobrou = partes.some(p => p.wav);
+  if ((textoTodo() || sobrou) && !(Date.now() < apagarAte)){ // confirm() gastaria o clique que o navegador exige para compartilhar a tela
     apagarAte = Date.now() + 15000;
-    return status('Começar outra apaga a transcrição que está na tela. Se já baixou, clique em Gravar de novo.');
+    return status(sobrou ? 'Ainda há áudio que não virou texto, e começar outra apaga tudo. Para apagar mesmo assim, clique em Gravar de novo.'
+      : 'Começar outra apaga a transcrição que está na tela. Se já baixou, clique em Gravar de novo.');
   }
   apagarAte = 0;
   $('gravar').disabled = true;
@@ -313,6 +328,17 @@ async function salvarChave(e){
 }
 function mostrarChave(){ $('chaveMsg').textContent = chave() ? 'Já existe uma chave guardada neste navegador.' : ''; $('apagarChave').hidden = !chave(); }
 
+// Duas abas dividiriam o áudio guardado e a cota do Gemini: uma trabalha por vez, e a outra espera ela fechar.
+async function esperarVez(){
+  if (!navigator.locks) return;
+  let esperou = false;
+  $('gravar').disabled = true;
+  const aviso = setTimeout(() => { esperou = true; status('O Transcritor web já está aberto em outra aba. Use aquela ou feche-a para continuar aqui.'); }, 300);
+  await new Promise(ok => { navigator.locks.request('transcritor-web', () => { ok(); return new Promise(() => {}); }).catch(ok); });
+  clearTimeout(aviso); $('gravar').disabled = false;
+  if (esperou) status('Pronto para gravar.');
+}
+
 const temTela = !!navigator.mediaDevices?.getDisplayMedia && !/Android|iPhone|iPad/i.test(navigator.userAgent);
 async function iniciar(){
   if (!temTela){ $('fonte').querySelectorAll('[value^=pc]').forEach(o => o.remove()); $('avisoCelular').hidden = false; $('comoPc').hidden = true; }
@@ -326,9 +352,10 @@ async function iniciar(){
   mostrarChave(); if (!chave()) $('ajustes').open = true;
   addEventListener('beforeunload', e => { if (grava || pendentes().length) e.preventDefault(); });
   addEventListener('online', () => acordar());
+  await esperarVez();
   sessao = ler('sessao', sessao);
   try { partes = (await disco('readonly', s => s.getAll())).map(p => p.estado === 'aberta' ? {...p, estado: 'fila'} : p); }
   catch { status('Este navegador não deixa guardar o áudio (janela anônima?). Se a página fechar, ele se perde.'); }
-  mostrar(); if (pendentes().length) processar();
+  mostrar(); if (pendentes().length) processar(); else if (recusadas().length) terminou();
 }
 iniciar();

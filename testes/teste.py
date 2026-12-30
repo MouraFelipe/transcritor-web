@@ -21,7 +21,7 @@ srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Mudo, 
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 URL = f"http://localhost:{srv.server_port}/"
 MODELOS = ["gemini-2.5-flash", "gemini-3.8-flash", "gemini-3.8-flash-lite", "gemini-3.10-flash-lite", "gemini-3.8-flash-image"]
-pedidos, plano = [], []
+pedidos, plano, mudo = [], [], []
 
 
 def gemini(route):
@@ -38,7 +38,10 @@ def gemini(route):
     if plano:
         return route.fulfill(status=plano.pop(0), headers=cab, body="{}")
     parte = corpo["contents"][0]["parts"][0]
-    texto = f"frase {len(pedidos)} da aula." if "inlineData" in parte else "Título: **Will e going to**\n\nAula sobre futuro.\n- Regra"
+    if mudo:
+        texto = mudo.pop()
+    else:
+        texto = f"frase {len(pedidos)} da aula." if "inlineData" in parte else "Título: **Will e going to**\n\nAula sobre futuro.\n- Regra"
     route.fulfill(headers=cab, body=json.dumps({"candidates": [{"content": {"parts": [{"text": texto}]}}],
                                                 "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 10}}))
 
@@ -86,6 +89,13 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
     pedidos.clear(); plano[:] = [429, 503, 429, 429, 429]
     pag.click("#gravar"); pag.wait_for_timeout(2500); pag.click("#gravar")
     expect(pag.locator("#status")).to_have_text("Pronto.", timeout=20000); assert pag.locator("#texto p").count() == 1 and len(pedidos) == 6, [m for m, _ in pedidos]
+
+    # sem fala: mostra o aviso, guarda o áudio e tenta com o Flash
+    pag.click("#gravar"); mudo[:] = ["[sem fala]"]; pag.click("#gravar"); pag.wait_for_timeout(2500); pag.click("#gravar")
+    expect(pag.locator(".muda")).to_contain_text("não ouviu fala", timeout=15000)
+    pag.wait_for_function("document.querySelector('.muda audio').duration > 1.5"); pag.screenshot(path="/tmp/web3.png")
+    pag.click("text=Tentar de novo com o Flash"); expect(pag.locator("#status")).to_have_text("Pronto.", timeout=15000)
+    assert pedidos[-1][0] == "gemini-3.8-flash" and pag.locator(".muda").count() == 0 and pag.locator("#texto p").count() == 1
 
     # fechou no meio: o que já estava gravado volta e é transcrito
     pag.click("#gravar"); pag.click("#gravar"); pag.evaluate("CFG.min = CFG.max = 60"); pag.wait_for_timeout(3500); pedidos.clear()

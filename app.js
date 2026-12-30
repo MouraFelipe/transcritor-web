@@ -49,7 +49,7 @@ async function disco(modo, f){
 }
 
 // ---------- a gravação na tela ----------
-let partes = [];  // {n, seg, estado: aberta | fila | pronta | recusada, wav, texto}
+let partes = [];  // {n, seg, estado: aberta | fila | pronta | muda | recusada, wav, texto, modelo}
 let sessao = {tipo: 'geral', uso: {pedidos: 0, entrada: 0, saida: 0}, titulo: '', resumo: ''};
 const salvarSessao = () => guardar('sessao', sessao);
 const textoTodo = () => partes.map(p => p.texto).filter(Boolean).join('\n\n');
@@ -61,8 +61,28 @@ function guardarParte(p){
   return disco('readwrite', s => s.put(p)).catch(() => status('Sem espaço no navegador para guardar o áudio. Não feche a página.'));
 }
 
+let naTela = '';
+const paragrafo = t => { const p = document.createElement('p'); p.textContent = t; return p; };
+// o Gemini não ouviu fala: em vez de sumir com a parte, deixa a pessoa ouvir e tentar com o outro modelo
+function semFala(p){
+  const caixa = document.createElement('div'); caixa.className = 'muda';
+  caixa.append(paragrafo(p.wav ? `Parte de ${relogio(p.seg)}: o Gemini não ouviu fala. Ouça para conferir o som que foi gravado:` : `Parte de ${relogio(p.seg)}: não chegou som.`));
+  if (!p.wav) return caixa;
+  const som = document.createElement('audio'), b = document.createElement('button');
+  som.controls = true; som.src = URL.createObjectURL(p.wav);
+  b.type = 'button'; b.className = 'b'; b.textContent = 'Tentar de novo com o Flash';
+  b.onclick = async () => { await guardarParte({...p, estado: 'fila', modelo: 'flash'}); mostrar(); processar(); };
+  caixa.append(som, b);
+  return caixa;
+}
+
 function mostrar(){
-  $('texto').replaceChildren(...textoTodo().split(/\n{2,}/).filter(Boolean).map(t => { const p = document.createElement('p'); p.textContent = t; return p; }));
+  const chaveTela = JSON.stringify(partes.map(p => [p.n, p.estado === 'aberta' ? '' : p.estado, p.texto]));
+  if (chaveTela !== naTela){ // só redesenha se mudou, para não interromper um áudio tocando
+    naTela = chaveTela;
+    $('texto').querySelectorAll('audio').forEach(a => URL.revokeObjectURL(a.src));
+    $('texto').replaceChildren(...partes.flatMap(p => p.estado === 'muda' ? [semFala(p)] : p.texto.split(/\n{2,}/).filter(Boolean).map(paragrafo)));
+  }
   $('resumoBox').hidden = !sessao.resumo;
   $('resumoTitulo').textContent = sessao.titulo || 'Resumo'; $('resumoTexto').textContent = sessao.resumo;
   const tem = !!textoTodo(), fila = pendentes().length;
@@ -141,9 +161,9 @@ async function processar(){
         const antes = partes.filter(x => x.n < p.n && x.texto).at(-1)?.texto.slice(-200);
         const instrucoes = PEDIDO_TRANSCRICAO.replace('{idioma}', IDIOMAS[sessao.idioma] || IDIOMAS.pt)
           + (antes ? `\n\nA parte anterior terminou assim (serve só de contexto, não repita): "${antes}"` : '');
-        const texto = await gerar(ler('modelo', 'lite'), instrucoes, [{inlineData: {mimeType: 'audio/wav', data: await base64(p.wav)}}]);
+        const texto = await gerar(p.modelo || ler('modelo', 'lite'), instrucoes, [{inlineData: {mimeType: 'audio/wav', data: await base64(p.wav)}}]);
         falhas = 0;
-        await guardarParte({...p, estado: 'pronta', wav: null, texto: /^\W*sem fala\W*$/i.test(texto) ? '' : texto});
+        await guardarParte(/^\W*sem fala\W*$/i.test(texto) ? {...p, estado: 'muda'} : {...p, estado: 'pronta', wav: null, texto});
       } catch (e){
         if (e.codigo === 401){ status(e.message); $('ajustes').open = true; break; }
         if ([0, 429, 404].includes(e.codigo) || e.codigo >= 500){ // passageiro: espera e tenta a mesma parte
@@ -156,7 +176,7 @@ async function processar(){
       mostrar();
     }
   } finally { rodando = false; }
-  if (!grava && partes.length && !pendentes().length) status('Pronto.');
+  if (!grava && partes.length && !pendentes().length) status(textoTodo() ? 'Pronto.' : 'Não saiu texto. Veja o aviso abaixo.');
   mostrar();
 }
 
@@ -232,7 +252,7 @@ function receber(bloco){
   g.blocos.push(bloco); g.amostras += bloco.length; g.total += bloco.length; g.soma += v; g.maior = Math.max(g.maior, v);
   const s = g.amostras / TAXA;
   $('tempo').textContent = relogio(g.total / TAXA);
-  $('nivel').style.transform = `scaleX(${Math.min(1, v * 6)})`;
+  $('nivel').style.transform = `scaleX(${Math.min(1, v * 3)})`;
   if (g.n === 0 && g.maior < 0.0005 && s > 10) status('Não estou recebendo som. A aula está tocando? Você ligou "Compartilhar áudio"?');
   else if (g.aviso && g.maior >= 0.0005) status('Gravando.');
   g.aviso = g.n === 0 && g.maior < 0.0005 && s > 10;
@@ -243,7 +263,7 @@ function receber(bloco){
 
 function fecharParte(){
   const g = grava, seg = g.amostras / TAXA;
-  if (seg >= 0.5) guardarParte(g.maior < 0.0005 ? {n: g.n, seg, estado: 'pronta', wav: null, texto: ''} : {n: g.n, seg, estado: 'fila', wav: wav(g.blocos), texto: ''});
+  if (seg >= 0.5) guardarParte(g.maior < 0.0005 ? {n: g.n, seg, estado: 'muda', wav: null, texto: ''} : {n: g.n, seg, estado: 'fila', wav: wav(g.blocos), texto: ''});
   Object.assign(g, {n: g.n + 1, blocos: [], amostras: 0, soma: 0, maior: 0, salvo: 0});
   mostrar(); processar();
 }

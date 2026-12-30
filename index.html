@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; connect-src https://generativelanguage.googleapis.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Transcritor web</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2310161C'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%23E5604F'/%3E%3C/svg%3E">
+<style>
+:root{--bg:#E9EEF2;--surface:#F8FAFB;--ink:#17212B;--muted:#5B6873;--line:#C9D3DB;--accent:#1F5F7A;--rec:#C23B2E;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#10161C;--surface:#18212A;--ink:#E4EAEF;--muted:#93A1AD;--line:#2C3945;--accent:#6FB3CF;--rec:#C8402F;color-scheme:dark}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,"Segoe UI",Roboto,sans-serif}
+main{max-width:760px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:1.1rem;margin:0 0 24px}h1 small{font-weight:400;color:var(--muted)}h2{font-size:1.25rem;margin:0 0 8px}
+.gravador{text-align:center;margin-bottom:28px}
+#tipos{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.chip,.b{font:inherit;font-size:.95rem;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer}
+.chip{padding:7px 15px;border-radius:99px}.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#gravar{display:inline-flex;align-items:center;gap:12px;margin:22px 0 10px;padding:15px 30px;border:0;border-radius:99px;font:inherit;font-size:1.15rem;font-weight:700;color:#fff;background:var(--rec);cursor:pointer}
+#gravar i{width:14px;height:14px;border-radius:50%;background:#fff}#gravar.on{background:var(--ink);color:var(--bg)}#gravar.on i{border-radius:3px;background:var(--rec)}
+#tempo{font-weight:400;font-variant-numeric:tabular-nums}#tempo:empty{display:none}
+.trilho{width:180px;height:4px;margin:0 auto 10px;border-radius:2px;background:var(--line);overflow:hidden}#nivel{height:100%;background:var(--accent);transform:scaleX(0);transform-origin:left}
+#status{min-height:1.5em;margin:0 0 14px;color:var(--muted)}
+.linha{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}.linha label{display:grid;gap:4px;text-align:left;font-size:.88rem;color:var(--muted)}
+select,input{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 10px;max-width:100%}
+.cartao{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-bottom:20px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.b{padding:9px 15px;border-radius:8px}.b.primary{background:var(--accent);border-color:var(--accent);color:var(--surface)}
+button:disabled{opacity:.45;cursor:not-allowed}:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+#texto{max-height:60vh;overflow:auto;overflow-wrap:anywhere}#texto p{margin:0 0 .9em}#resumoTexto{white-space:pre-wrap;overflow-wrap:anywhere}
+#resumoBox{border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:16px}
+.dica{font-size:.88rem;color:var(--muted);margin:8px 0 0}details{margin-bottom:16px}summary{cursor:pointer;color:var(--muted)}
+form{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}form input{flex:1 1 240px}a{color:var(--accent)}ol{padding-left:1.3em}
+</style>
+</head>
+<body>
+<main>
+  <h1>Transcritor web <small>· versão de teste</small></h1>
+  <section class="gravador">
+    <div id="tipos" role="group" aria-label="Tipo de gravação"></div>
+    <button id="gravar" type="button"><i></i><span id="rotulo">Gravar</span><span id="tempo"></span></button>
+    <div class="trilho" aria-hidden="true"><div id="nivel"></div></div>
+    <p id="status" role="status">Pronto para gravar.</p>
+    <div class="linha">
+      <label>Som<select id="fonte"><option value="pc">Som do computador</option><option value="pcmic">Computador e microfone</option><option value="mic">Só microfone</option></select></label>
+      <label>Idioma<select id="idioma"><option value="pt">Português</option><option value="pt-en">Português e inglês</option><option value="en">Inglês</option><option value="de">Alemão</option></select></label>
+    </div>
+    <p class="dica" id="avisoCelular" hidden>Neste aparelho dá para gravar só pelo microfone. O som do computador funciona no Chrome, Edge ou Brave do PC.</p>
+  </section>
+  <section class="cartao" id="nota" hidden>
+    <div id="resumoBox" hidden><h2 id="resumoTitulo"></h2><div id="resumoTexto"></div></div>
+    <div id="texto"></div>
+    <p class="dica" id="fila"></p>
+    <div class="bar"><button class="b primary" id="resumir" type="button">Resumir com IA</button><button class="b" id="copiar" type="button">Copiar texto</button><button class="b" id="baixar" type="button">Baixar .txt</button></div>
+    <p class="dica" id="uso"></p>
+  </section>
+  <details id="ajustes">
+    <summary>Ajustes</summary>
+    <form id="chaveForm"><input type="password" id="chave" autocomplete="off" aria-label="Chave do Gemini" placeholder="Cole aqui a chave do Gemini"><button class="b primary" type="submit">Guardar chave</button><button class="b" id="apagarChave" type="button" hidden>Apagar chave</button></form>
+    <p class="dica" id="chaveMsg" role="alert"></p>
+    <p class="dica">A chave é grátis no <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>. Ela fica só neste navegador e vai direto para o Google. Não use em computador compartilhado.</p>
+    <div class="linha" style="justify-content:flex-start;margin-top:14px"><label>Transcrever com<select id="modelo"><option value="lite">Flash-Lite (rende mais na conta grátis)</option><option value="flash">Flash (costuma acertar mais)</option></select></label></div>
+  </details>
+  <details id="comoPc">
+    <summary>Como gravar o som do computador</summary>
+    <ol><li>Clique em <b>Gravar</b>.</li><li>Escolha a <b>guia</b> da aula. Para pegar outro programa, escolha <b>Tela inteira</b>.</li><li>Ligue a opção de <b>compartilhar o áudio</b> e confirme.</li></ol>
+  </details>
+  <p class="dica">O áudio é enviado ao Google para virar texto. Avise as pessoas antes de gravar e não use em conversa sigilosa. Se fechar a página, a gravação para, mas o que já foi gravado continua quando você abrir de novo.</p>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
